@@ -1,6 +1,10 @@
 pipeline {
     agent any
 
+    environment {
+        DOCKERHUB_REPO = 'hadrichm/backend-app'
+    }
+
     stages {
         stage('Checkout') {
             steps {
@@ -9,11 +13,105 @@ pipeline {
             }
         }
 
-        stage('Compile') {
+        stage('Build & Test Maven') {
             steps {
                 dir('backend') {
-                    sh 'mvn compile'
+                    sh 'mvn clean package'
                 }
+            }
+        }
+
+        stage('Docker Build') {
+            steps {
+                sh '''
+                    docker build \
+                    -t backend-app:latest \
+                    -t ${DOCKERHUB_REPO}:latest \
+                    -f backend/Dockerfile backend
+                '''
+            }
+        }
+
+        stage('Docker Push') {
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: 'dockerhub-credentials',
+                    usernameVariable: 'DOCKER_USER',
+                    passwordVariable: 'DOCKER_TOKEN'
+                )]) {
+                    sh '''
+                        set +x
+                        echo "$DOCKER_TOKEN" | docker login \
+                        -u "$DOCKER_USER" --password-stdin
+                        docker push ${DOCKERHUB_REPO}:latest
+                        docker logout
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy MySQL') {
+            steps {
+                sh '''
+                    docker network create app-network || true
+                    docker rm -f mysql || true
+
+                    docker run -d \
+                    --name mysql \
+                    --network app-network \
+                    -e MYSQL_ROOT_PASSWORD=root \
+                    -e MYSQL_DATABASE=test_db \
+                    -p 3306:3306 \
+                    mysql:8.0
+
+                    for i in $(seq 1 30); do
+                        if docker exec mysql mysqladmin ping \
+                        -h 127.0.0.1 -uroot -proot --silent; then
+                            echo "MySQL is ready"
+                            break
+                        fi
+                        sleep 2
+                    done
+                '''
+            }
+        }
+
+        stage('Deploy Backend') {
+            steps {
+                sh 'docker rm -f backend-app || true'
+
+                withCredentials([usernamePassword(
+                    credentialsId: 'dockerhub-credentials',
+                    usernameVariable: 'DOCKER_USER',
+                    passwordVariable: 'DOCKER_TOKEN'
+                )]) {
+                    sh '''
+                        set +x
+                        echo "$DOCKER_TOKEN" | docker login \
+                        -u "$DOCKER_USER" --password-stdin
+                        docker pull ${DOCKERHUB_REPO}:latest
+                        docker logout
+                    '''
+                }
+
+                sh '''
+                    docker run -d \
+                    --name backend-app \
+                    --network app-network \
+                    -p 8080:8080 \
+                    ${DOCKERHUB_REPO}:latest
+                '''
+            }
+        }
+
+        stage('Verification') {
+            steps {
+                sh '''
+                    sleep 20
+                    docker ps
+                    docker inspect -f '{{.State.Status}}' backend-app
+                    docker logs --tail 100 backend-app
+                '''
             }
         }
     }
