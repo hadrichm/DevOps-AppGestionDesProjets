@@ -1,3 +1,4 @@
+
 pipeline {
     agent any
 
@@ -6,16 +7,54 @@ pipeline {
     }
 
     stages {
-        stage('Checkout') {
-    steps {
-        echo 'Repository already checked out by Jenkins'
-    }
-}
 
-        stage('Build & Test Maven') {
+        stage('Checkout') {
+            steps {
+                echo 'Repository already checked out by Jenkins'
+            }
+        }
+
+        stage('Build') {
             steps {
                 dir('backend') {
-                    sh 'mvn clean package -DskipTests'
+                    sh 'mvn clean compile'
+                }
+            }
+        }
+
+        stage('Tests') {
+            steps {
+                dir('backend') {
+                    sh 'mvn test'
+                }
+            }
+        }
+
+        stage('SonarQube') {
+            steps {
+                dir('backend') {
+                    withSonarQubeEnv('SonarQube') {
+                        sh '''
+                            mvn sonar:sonar \
+                            -Dsonar.projectKey=DevOps-AppGestionDesProjets
+                        '''
+                    }
+                }
+            }
+        }
+
+        stage('Quality Gate') {
+            steps {
+                timeout(time: 5, unit: 'MINUTES') {
+                    waitForQualityGate abortPipeline: true
+                }
+            }
+        }
+
+        stage('Package') {
+            steps {
+                dir('backend') {
+                    sh 'mvn package -DskipTests'
                 }
             }
         }
