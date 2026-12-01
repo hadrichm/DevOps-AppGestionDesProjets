@@ -7,11 +7,10 @@ pipeline {
 
     stages {
         stage('Checkout') {
-            steps {
-                git branch: 'main',
-                    url: 'https://github.com/hadrichm/DevOps-AppGestionDesProjets.git'
-            }
-        }
+    steps {
+        echo 'Repository already checked out by Jenkins'
+    }
+}
 
         stage('Build & Test Maven') {
             steps {
