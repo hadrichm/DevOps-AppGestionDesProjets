@@ -207,6 +207,41 @@ pipeline {
 
 ---
 
+## 🚢 Pipeline CI/CD réalisé (Jenkinsfile)
+
+```
+Git → Jenkins → Build → Tests → SonarQube → Quality Gate → Package
+    → Docker Build → Docker Push → Deploy MySQL → Deploy Backend → Vérification
+```
+
+| Élément | Valeur |
+|---|---|
+| Jenkins | http://192.168.33.10:8080 |
+| SonarQube | http://192.168.33.10:9000 (projet `DevOps-AppGestionDesProjets`) |
+| Image Docker | `backend-app:latest` → `hadrichm/backend-app:latest` |
+| Réseau Docker | `app-network` |
+| Conteneur MySQL | `mysql` (mysql:8.0, port 3306) |
+| Conteneur backend | `backend-app` (port hôte **8081** → 8080, car Jenkins occupe 8080) |
+| Credentials Jenkins | `dockerhub-credentials`, `sonarqube-token` |
+
+Les tests (`mvn test`) utilisent une base **H2 en mémoire** (`src/test/resources/application.properties`) : ils ne dépendent pas du conteneur MySQL.
+
+### Commandes Docker utilisées
+
+```bash
+docker build -t backend-app:latest -t hadrichm/backend-app:latest -f backend/Dockerfile backend
+docker push hadrichm/backend-app:latest
+docker network create app-network
+docker run -d --name mysql --network app-network -e MYSQL_ROOT_PASSWORD=root -e MYSQL_DATABASE=test_db -p 3306:3306 mysql:8.0
+docker rm -f backend-app
+docker pull hadrichm/backend-app:latest
+docker run -d --name backend-app --network app-network -p 8081:8080 hadrichm/backend-app:latest
+docker ps
+docker logs backend-app
+```
+
+---
+
 ## 🛠️ Stack technique
 
 | Couche | Technologie |
@@ -220,7 +255,8 @@ pipeline {
 | Build backend | Apache Maven |
 | Build frontend | npm / Angular CLI |
 | CI/CD | Jenkins |
-| Conteneurisation | Docker *(à venir)* |
+| Conteneurisation | Docker, Docker Hub (dépôt privé `hadrichm/backend-app`) |
+| Qualité du code | SonarQube + JaCoCo |
 
 ---
 

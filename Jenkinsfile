@@ -1,16 +1,22 @@
-
 pipeline {
     agent any
 
     environment {
         DOCKERHUB_REPO = 'hadrichm/backend-app'
+        NETWORK        = 'app-network'
+    }
+
+    triggers {
+        githubPush()                 // Webhook GitHub (push)
+        // cron('H/2 * * * *')       // Decommenter uniquement pour tester le declenchement periodique
     }
 
     stages {
 
-        stage('Checkout') {
+        stage('GIT') {
             steps {
-                echo 'Repository already checked out by Jenkins'
+                git branch: 'main',
+                    url: 'https://github.com/hadrichm/DevOps-AppGestionDesProjets.git'
             }
         }
 
@@ -28,16 +34,18 @@ pipeline {
                     sh 'mvn test'
                 }
             }
+            post {
+                always {
+                    junit allowEmptyResults: true, testResults: 'backend/target/surefire-reports/*.xml'
+                }
+            }
         }
 
         stage('SonarQube') {
             steps {
                 dir('backend') {
                     withSonarQubeEnv('SonarQube') {
-                        sh '''
-                            mvn sonar:sonar \
-                            -Dsonar.projectKey=DevOps-AppGestionDesProjets
-                        '''
+                        sh 'mvn sonar:sonar -Dsonar.projectKey=DevOps-AppGestionDesProjets'
                     }
                 }
             }
@@ -56,6 +64,7 @@ pipeline {
                 dir('backend') {
                     sh 'mvn package -DskipTests'
                 }
+                archiveArtifacts artifacts: 'backend/target/*.jar', fingerprint: true
             }
         }
 
@@ -63,9 +72,9 @@ pipeline {
             steps {
                 sh '''
                     docker build \
-                    -t backend-app:latest \
-                    -t ${DOCKERHUB_REPO}:latest \
-                    -f backend/Dockerfile backend
+                      -t backend-app:latest \
+                      -t ${DOCKERHUB_REPO}:latest \
+                      -f backend/Dockerfile backend
                 '''
             }
         }
@@ -79,8 +88,7 @@ pipeline {
                 )]) {
                     sh '''
                         set +x
-                        echo "$DOCKER_TOKEN" | docker login \
-                        -u "$DOCKER_USER" --password-stdin
+                        echo "$DOCKER_TOKEN" | docker login -u "$DOCKER_USER" --password-stdin
                         docker push ${DOCKERHUB_REPO}:latest
                         docker logout
                     '''
@@ -91,20 +99,23 @@ pipeline {
         stage('Deploy MySQL') {
             steps {
                 sh '''
-                    docker network create app-network || true
-                    docker rm -f mysql || true
+                    docker network inspect ${NETWORK} >/dev/null 2>&1 || docker network create ${NETWORK}
 
-                    docker run -d \
-                    --name mysql \
-                    --network app-network \
-                    -e MYSQL_ROOT_PASSWORD=root \
-                    -e MYSQL_DATABASE=test_db \
-                    -p 3306:3306 \
-                    mysql:8.0
+                    if [ "$(docker ps -aq -f name=^mysql$)" ]; then
+                        echo "Conteneur mysql existant -> demarrage"
+                        docker start mysql
+                    else
+                        docker run -d \
+                          --name mysql \
+                          --network ${NETWORK} \
+                          -e MYSQL_ROOT_PASSWORD=root \
+                          -e MYSQL_DATABASE=test_db \
+                          -p 3306:3306 \
+                          mysql:8.0
+                    fi
 
                     for i in $(seq 1 30); do
-                        if docker exec mysql mysqladmin ping \
-                        -h 127.0.0.1 -uroot -proot --silent; then
+                        if docker exec mysql mysqladmin ping -h 127.0.0.1 -uroot -proot --silent; then
                             echo "MySQL is ready"
                             break
                         fi
@@ -125,8 +136,7 @@ pipeline {
                 )]) {
                     sh '''
                         set +x
-                        echo "$DOCKER_TOKEN" | docker login \
-                        -u "$DOCKER_USER" --password-stdin
+                        echo "$DOCKER_TOKEN" | docker login -u "$DOCKER_USER" --password-stdin
                         docker pull ${DOCKERHUB_REPO}:latest
                         docker logout
                     '''
@@ -134,10 +144,10 @@ pipeline {
 
                 sh '''
                     docker run -d \
-                    --name backend-app \
-                    --network app-network \
-                    -p 8081:8080 \
-                    ${DOCKERHUB_REPO}:latest
+                      --name backend-app \
+                      --network ${NETWORK} \
+                      -p 8081:8080 \
+                      ${DOCKERHUB_REPO}:latest
                 '''
             }
         }
@@ -145,10 +155,16 @@ pipeline {
         stage('Verification') {
             steps {
                 sh '''
-                    sleep 20
                     docker ps
-                    docker inspect -f '{{.State.Status}}' backend-app
+                    echo "Attente du demarrage de backend-app (max 3 min)..."
+                    for i in $(seq 1 36); do
+                        if docker logs backend-app 2>&1 | grep -q "Started BackendApplication"; then
+                            break
+                        fi
+                        sleep 5
+                    done
                     docker logs --tail 100 backend-app
+                    docker logs backend-app 2>&1 | grep "Started BackendApplication"
                 '''
             }
         }
