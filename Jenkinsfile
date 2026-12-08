@@ -96,58 +96,16 @@ pipeline {
             }
         }
 
-        stage('Deploy MySQL') {
+        stage('Deploy (docker-compose)') {
             steps {
                 sh '''
-                    docker network inspect ${NETWORK} >/dev/null 2>&1 || docker network create ${NETWORK}
-
-                    if [ "$(docker ps -aq -f name=^mysql$)" ]; then
-                        echo "Conteneur mysql existant -> demarrage"
-                        docker start mysql
+                    # supprime les anciens conteneurs lances par docker run
+                    docker rm -f backend-app mysql || true
+                    if docker compose version >/dev/null 2>&1; then
+                        docker compose up -d
                     else
-                        docker run -d \
-                          --name mysql \
-                          --network ${NETWORK} \
-                          -e MYSQL_ROOT_PASSWORD=root \
-                          -e MYSQL_DATABASE=test_db \
-                          -p 3306:3306 \
-                          mysql:8.0
+                        docker-compose up -d
                     fi
-
-                    for i in $(seq 1 30); do
-                        if docker exec mysql mysqladmin ping -h 127.0.0.1 -uroot -proot --silent; then
-                            echo "MySQL is ready"
-                            break
-                        fi
-                        sleep 2
-                    done
-                '''
-            }
-        }
-
-        stage('Deploy Backend') {
-            steps {
-                sh 'docker rm -f backend-app || true'
-
-                withCredentials([usernamePassword(
-                    credentialsId: 'dockerhub-credentials',
-                    usernameVariable: 'DOCKER_USER',
-                    passwordVariable: 'DOCKER_TOKEN'
-                )]) {
-                    sh '''
-                        set +x
-                        echo "$DOCKER_TOKEN" | docker login -u "$DOCKER_USER" --password-stdin
-                        docker pull ${DOCKERHUB_REPO}:latest
-                        docker logout
-                    '''
-                }
-
-                sh '''
-                    docker run -d \
-                      --name backend-app \
-                      --network ${NETWORK} \
-                      -p 8081:8080 \
-                      ${DOCKERHUB_REPO}:latest
                 '''
             }
         }
@@ -165,6 +123,8 @@ pipeline {
                     done
                     docker logs --tail 100 backend-app
                     docker logs backend-app 2>&1 | grep "Started BackendApplication"
+                    echo "Test du end-point GET /entreprise/all :"
+                    curl -s -f http://localhost:8081/entreprise/all
                 '''
             }
         }
